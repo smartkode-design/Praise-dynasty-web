@@ -89,6 +89,16 @@
                 </svg>
                 Add New Property
             </a>
+            <a href="#" id="nav-owner-submissions"
+                class="flex items-center justify-between px-4 py-3 text-gray-400 hover:bg-gray-800 hover:text-white rounded-lg transition-colors group">
+                <span class="flex items-center">
+                    <svg class="w-5 h-5 mr-3 group-hover:text-brand-magenta transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                    </svg>
+                    Owner Submissions
+                </span>
+                <span id="owner-sub-badge" class="hidden px-2 py-0.5 text-[10px] font-extrabold rounded-full bg-brand-magenta text-white">0</span>
+            </a>
             <a href="#"
                 class="flex items-center px-4 py-3 text-gray-400 hover:bg-gray-800 hover:text-white rounded-lg transition-colors group">
                 <svg class="w-5 h-5 mr-3 group-hover:text-brand-magenta transition-colors" fill="none"
@@ -699,6 +709,50 @@
                 </div>
             </section>
         </div>
+
+        <!-- OWNER SUBMISSIONS VIEW -->
+        <div id="submissions-view" class="hidden p-6 lg:p-10 max-w-6xl mx-auto w-full space-y-8">
+            <!-- Top Summary Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div class="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
+                    <div class="text-xs font-bold uppercase tracking-wider text-gray-400">Pending Review</div>
+                    <div id="sub-stat-pending" class="text-3xl font-extrabold text-brand-magenta mt-1">0</div>
+                </div>
+                <div class="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
+                    <div class="text-xs font-bold uppercase tracking-wider text-gray-400">Contacted / Published</div>
+                    <div id="sub-stat-approved" class="text-3xl font-extrabold text-green-600 mt-1">0</div>
+                </div>
+                <div class="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
+                    <div class="text-xs font-bold uppercase tracking-wider text-gray-400">Private Off-Market VIP</div>
+                    <div id="sub-stat-offmarket" class="text-3xl font-extrabold text-brand-blue mt-1">0</div>
+                </div>
+            </div>
+
+            <!-- Optional Firebase Rules Notice if node is locked -->
+            <div id="submissions-rule-banner" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-5 text-xs text-amber-900 space-y-2">
+                <div class="font-extrabold uppercase tracking-wider">⚙️ One-Time Firebase Realtime DB Rule Setup Needed</div>
+                <p>To receive live web submissions directly inside this inbox (in addition to WhatsApp), open <strong>Firebase Console &rarr; Realtime Database &rarr; Rules</strong> and add:</p>
+                <pre class="bg-white p-3 rounded-xl border border-amber-200 font-mono text-[11px] overflow-x-auto">"property_submissions": { ".read": "auth != null", ".write": true }</pre>
+            </div>
+
+            <!-- Filter & Direct Link Toolbar -->
+            <div class="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" data-sub-filter="all" class="sub-filter-btn px-4 py-2 rounded-xl text-xs font-bold bg-brand-blue text-white cursor-pointer">All Submissions</button>
+                    <button type="button" data-sub-filter="Pending Review" class="sub-filter-btn px-4 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer">Pending Review</button>
+                    <button type="button" data-sub-filter="Contacted" class="sub-filter-btn px-4 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer">Contacted</button>
+                    <button type="button" data-sub-filter="Published" class="sub-filter-btn px-4 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer">Published</button>
+                </div>
+                <a href="/list-property" target="_blank" class="text-xs font-bold text-brand-magenta hover:underline flex items-center gap-1">
+                    Open Public Seller Intake Page &nearr;
+                </a>
+            </div>
+
+            <!-- Submissions List -->
+            <div id="owner-submissions-list" class="space-y-4">
+                <div class="bg-white rounded-2xl p-10 text-center text-gray-400 text-sm border border-gray-200">Loading owner property dossiers...</div>
+            </div>
+        </div>
     </main>
 
     <!-- Global Toast Notifications Container -->
@@ -871,6 +925,8 @@
 
         let editingId = null;
         let propertiesCache = {};
+        let preloadedSubmissionImageUrl = null;
+        let approvingSubmissionId = null;
 
         // Cloudflare Pages Deploy Hook Trigger Logic
         let cachedNetlifyHookUrl = "https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/07efd774-fae8-43bf-a84b-3ee34f5bfa0c";
@@ -988,6 +1044,8 @@
                     imageUrl = uploadData.secure_url;
                 } else if (editingId && propertiesCache[editingId]?.imageUrl) {
                     imageUrl = propertiesCache[editingId].imageUrl; // Preserve previous image heavily during an Update
+                } else if (!editingId && preloadedSubmissionImageUrl) {
+                    imageUrl = preloadedSubmissionImageUrl; // Use owner-uploaded Cloudinary image
                 } else if (!editingId && (!fileList || fileList.length === 0)) {
                     // Force the fallback if they skipped images when creating new props
                 }
@@ -1042,6 +1100,20 @@
                     window.showToast('Property Published with Media!', 'success');
                     if (typeof triggerNetlifyBuild === 'function') triggerNetlifyBuild();
                 }
+
+                // Mark linked owner submission as Published if applicable
+                if (approvingSubmissionId) {
+                    try {
+                        await update(ref(db, `property_submissions/${approvingSubmissionId}`), {
+                            reviewStatus: 'Published',
+                            publishedAt: Date.now()
+                        });
+                    } catch (subUpdateErr) {
+                        console.warn("Could not update submission status:", subUpdateErr);
+                    }
+                    approvingSubmissionId = null;
+                }
+                preloadedSubmissionImageUrl = null;
 
                 // Reset UI & State
                 uploadForm.reset();
@@ -1912,6 +1984,182 @@ IMPORTANT: Output ONLY the raw JSON object. Do not include markdown code blocks,
                 }
             });
         }
+
+        // ==========================
+        // OWNER SUBMISSIONS ENGINE
+        // ==========================
+        const submissionsRef = ref(db, 'property_submissions');
+        const ownerSubList = document.getElementById('owner-submissions-list');
+        const ownerSubBadge = document.getElementById('owner-sub-badge');
+        const ruleBanner = document.getElementById('submissions-rule-banner');
+        let submissionsCache = {};
+        let activeSubFilter = 'all';
+
+        function renderOwnerSubmissions() {
+            if (!ownerSubList) return;
+            const entries = Object.entries(submissionsCache).sort((a, b) => (b[1].submittedAt || 0) - (a[1].submittedAt || 0));
+
+            const pendingCount = entries.filter(([, s]) => (s.reviewStatus || 'Pending Review') === 'Pending Review').length;
+            const approvedCount = entries.filter(([, s]) => s.reviewStatus === 'Published' || s.reviewStatus === 'Contacted').length;
+            const offMarketCount = entries.filter(([, s]) => (s.visibility || '').includes('Off-Market')).length;
+
+            const statPending = document.getElementById('sub-stat-pending');
+            const statApproved = document.getElementById('sub-stat-approved');
+            const statOffmarket = document.getElementById('sub-stat-offmarket');
+            if (statPending) statPending.innerText = pendingCount;
+            if (statApproved) statApproved.innerText = approvedCount;
+            if (statOffmarket) statOffmarket.innerText = offMarketCount;
+
+            if (ownerSubBadge) {
+                if (pendingCount > 0) {
+                    ownerSubBadge.innerText = pendingCount;
+                    ownerSubBadge.classList.remove('hidden');
+                } else {
+                    ownerSubBadge.classList.add('hidden');
+                }
+            }
+
+            const filtered = activeSubFilter === 'all'
+                ? entries
+                : entries.filter(([, s]) => (s.reviewStatus || 'Pending Review') === activeSubFilter);
+
+            if (filtered.length === 0) {
+                ownerSubList.innerHTML = `<div class="bg-white rounded-2xl p-10 text-center text-gray-400 text-sm border border-gray-200">No owner property submissions matching "${activeSubFilter}" yet. Share <a href="/list-property" target="_blank" class="text-brand-magenta font-bold underline">/list-property</a> with landlords &amp; sellers!</div>`;
+                return;
+            }
+
+            ownerSubList.innerHTML = filtered.map(([id, s]) => {
+                const cur = s.currency || '₦';
+                const priceFmt = s.price ? `${cur}${new Intl.NumberFormat('en-US').format(s.price)}` : 'Price on Request';
+                const dateStr = s.submittedAt ? new Date(s.submittedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+                const status = s.reviewStatus || 'Pending Review';
+                const statusColors = status === 'Published' ? 'bg-green-100 text-green-800' : (status === 'Contacted' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800');
+                const isOffMarket = (s.visibility || '').includes('Off-Market');
+                const cleanPhone = String(s.ownerPhone || '').replace(/[^0-9]/g, '');
+                const waPhone = cleanPhone.startsWith('0') ? '234' + cleanPhone.slice(1) : cleanPhone;
+                const waOwnerLink = `https://wa.me/${waPhone}?text=${encodeURIComponent(`Hello ${s.ownerName || ""}, this is Praise Dynasty Real Estate regarding your property submission (${s.refCode || s.title}) in ${s.district || s.state}. When can our team schedule verification?`)}`;
+                const imgs = Array.isArray(s.images) && s.images.length ? s.images : (s.imageUrl ? [s.imageUrl] : []);
+                const thumbsHtml = imgs.length ? `<div class="flex gap-2 mt-3 flex-wrap">${imgs.map(u => `<a href="${u}" target="_blank"><img src="${u}" alt="Owner upload" class="w-16 h-16 rounded-lg object-cover border border-gray-200 hover:scale-105 transition-transform"></a>`).join("")}</div>` : "";
+
+                return `
+                    <div class="bg-white rounded-2xl p-6 border border-gray-200 shadow-sm space-y-4">
+                        <div class="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                            <div class="space-y-1.5">
+                                <div class="flex flex-wrap items-center gap-2 text-xs">
+                                    <span class="font-extrabold text-brand-blue bg-gray-100 px-2.5 py-1 rounded-lg">${s.refCode || "SUBMISSION"}</span>
+                                    <span class="px-2.5 py-1 rounded-full font-bold ${statusColors}">${status}</span>
+                                    <span class="px-2.5 py-1 rounded-full font-bold bg-pink-50 text-brand-magenta">${s.goal || "Sale"}</span>
+                                    ${isOffMarket ? `<span class="px-2.5 py-1 rounded-full font-bold bg-gray-900 text-amber-300">🔒 Private Off-Market</span>` : ""}
+                                    <span class="text-gray-400">${dateStr}</span>
+                                </div>
+                                <h4 class="text-lg font-extrabold text-gray-900">${s.title || "Untitled Property"}</h4>
+                                <p class="text-xs font-semibold text-gray-600">📍 ${s.district || ""}, ${s.state || "Nigeria"} &bull; 🏷️ <span class="text-brand-magenta font-bold">${priceFmt}</span> &bull; 📜 ${s.titleDoc || "Title N/A"}</p>
+                            </div>
+                            <div class="bg-gray-50 rounded-xl p-3.5 border border-gray-100 text-xs min-w-[230px]">
+                                <div class="font-extrabold text-gray-900">${s.ownerName || "Owner"}</div>
+                                <div class="text-brand-magenta font-semibold">${s.ownerRole || "Owner / Mandate"}</div>
+                                <div class="text-gray-600 mt-1">📞 ${s.ownerPhone || "N/A"}</div>
+                                ${s.ownerEmail ? `<div class="text-gray-500 truncate">✉️ ${s.ownerEmail}</div>` : ""}
+                            </div>
+                        </div>
+                        ${s.description ? `<p class="text-xs text-gray-600 bg-gray-50/70 p-3.5 rounded-xl border border-gray-100 leading-relaxed">${s.description}</p>` : ""}
+                        ${thumbsHtml}
+                        <div class="pt-3 border-t border-gray-100 flex flex-wrap items-center gap-2.5">
+                            <button type="button" data-action="load-editor" data-id="${id}" class="px-4 py-2 bg-brand-magenta hover:bg-brand-blue text-white text-xs font-bold rounded-xl transition-colors cursor-pointer">✨ Review &amp; Load into Publisher</button>
+                            <a href="${waOwnerLink}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 bg-[#25D366] hover:bg-[#1ebd5a] text-white text-xs font-bold rounded-xl transition-colors">💬 WhatsApp Owner</a>
+                            <button type="button" data-action="mark-contacted" data-id="${id}" class="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition-colors cursor-pointer">✅ Mark Contacted</button>
+                            <button type="button" data-action="delete-sub" data-id="${id}" class="px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold rounded-xl transition-colors ml-auto cursor-pointer">Delete</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        onValue(submissionsRef, (snapshot) => {
+            if (ruleBanner) ruleBanner.classList.add("hidden");
+            submissionsCache = snapshot.exists() ? snapshot.val() : {};
+            renderOwnerSubmissions();
+        }, (err) => {
+            console.warn("Owner submissions listener warning:", err.message);
+            if (ruleBanner) ruleBanner.classList.remove("hidden");
+            if (ownerSubList) ownerSubList.innerHTML = `<div class="bg-white rounded-2xl p-8 text-center text-gray-500 text-xs border border-gray-200">Enable the <code>property_submissions</code> rule above in Firebase Console to view web submissions here. All submissions also forward directly to Executive WhatsApp.</div>`;
+        });
+
+        document.querySelectorAll(".sub-filter-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                activeSubFilter = btn.getAttribute("data-sub-filter") || "all";
+                document.querySelectorAll(".sub-filter-btn").forEach(b => {
+                    b.className = "sub-filter-btn px-4 py-2 rounded-xl text-xs font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer";
+                });
+                btn.className = "sub-filter-btn px-4 py-2 rounded-xl text-xs font-bold bg-brand-blue text-white cursor-pointer";
+                renderOwnerSubmissions();
+            });
+        });
+
+        if (ownerSubList) {
+            ownerSubList.addEventListener("click", async (e) => {
+                const btn = e.target.closest("button[data-action]");
+                if (!btn) return;
+                const action = btn.getAttribute("data-action");
+                const id = btn.getAttribute("data-id");
+                const s = submissionsCache[id];
+                if (!s) return;
+
+                if (action === "load-editor") {
+                    editingId = null;
+                    approvingSubmissionId = id;
+                    preloadedSubmissionImageUrl = s.imageUrl || (Array.isArray(s.images) && s.images[0]) || null;
+
+                    if (typeof window.setTab === "function") window.setTab("properties");
+                    titleInput.value = s.title || "";
+                    currencySelect.value = s.currency || "₦";
+                    countrySelect.value = "Nigeria";
+                    countrySelect.dispatchEvent(new Event("change"));
+                    if (s.state) stateSelect.value = s.state;
+                    document.getElementById("property-district").value = s.district || "";
+                    typeInput.value = s.type || "Duplex";
+                    document.getElementById("listing-type").value = s.propertyType || "Sale";
+                    statusInput.value = (s.visibility || "").includes("Off-Market") ? "Off-Market" : "Active";
+                    descInput.value = `${s.description || ""}${s.titleDoc ? "\n\nTitle Document: " + s.titleDoc : ""}`.trim();
+
+                    unitsContainer.innerHTML = `
+                        <div class="unit-row flex gap-4 items-center bg-gray-50 p-4 rounded-xl border border-gray-200 mt-4">
+                            <div class="flex-1">
+                                <input type="text" value="${(s.type || "Standard Unit").replace(/"/g, "&quot;")}" class="unit-type w-full px-4 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-blue outline-none text-gray-900 text-sm">
+                            </div>
+                            <div class="flex-1">
+                                <input type="number" value="${s.price || 0}" class="unit-price w-full px-4 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-brand-blue outline-none text-gray-900 text-sm">
+                            </div>
+                            <button type="button" class="remove-unit text-red-400 hover:text-red-600 p-2 hidden" onclick="this.parentElement.remove()"></button>
+                        </div>
+                    `;
+
+                    if (preloadedSubmissionImageUrl) {
+                        fileNameDisplay.innerText = "Owner Uploaded Photo Ready ✅";
+                        fileNameDisplay.classList.add("text-brand-magenta");
+                        fileInstruction.innerText = "Click ✨ Generate AI SEO, then Publish (or browse to replace photo)";
+                    }
+                    publishBtn.querySelector("span").innerText = "Approve & Publish Listing";
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                    window.showToast("Submission loaded into editor! Generate AI SEO & click Publish.", "success");
+                } else if (action === "mark-contacted") {
+                    try {
+                        await update(ref(db, `property_submissions/${id}`), { reviewStatus: "Contacted" });
+                        window.showToast("Marked as Contacted!", "success");
+                    } catch (err) {
+                        window.showToast("Update failed: " + err.message, "error");
+                    }
+                } else if (action === "delete-sub") {
+                    if (!confirm("Delete this owner submission permanently?")) return;
+                    try {
+                        await remove(ref(db, `property_submissions/${id}`));
+                        window.showToast("Submission removed.", "success");
+                    } catch (err) {
+                        window.showToast("Delete failed: " + err.message, "error");
+                    }
+                }
+            });
+        }
     </script>
 
     <script>
@@ -1919,11 +2167,13 @@ IMPORTANT: Output ONLY the raw JSON object. Do not include markdown code blocks,
         // TAB SWITCHING LOGIC
         // ==========================
         const navAddProperty = document.getElementById('nav-add-property');
+        const navOwnerSubmissions = document.getElementById('nav-owner-submissions');
         const navManageVideos = document.getElementById('nav-manage-videos');
         const navManageArticles = document.getElementById('nav-manage-articles');
         const navBriefingSettings = document.getElementById('nav-briefing-settings');
 
         const propertiesView = document.getElementById('properties-view');
+        const submissionsView = document.getElementById('submissions-view');
         const videosView = document.getElementById('videos-view');
         const articlesView = document.getElementById('articles-view');
         const briefingSettingsView = document.getElementById('briefing-settings-view');
@@ -1935,45 +2185,40 @@ IMPORTANT: Output ONLY the raw JSON object. Do not include markdown code blocks,
         const inactiveClasses = ['text-gray-400', 'hover:bg-gray-800', 'hover:text-white', 'border-transparent'];
 
         function setTab(activeTab) {
-            if (!navAddProperty || !navManageVideos || !navManageArticles || !navBriefingSettings) return;
+            const allNavs = [navAddProperty, navOwnerSubmissions, navManageVideos, navManageArticles, navBriefingSettings].filter(Boolean);
+            if (allNavs.length < 4) return;
 
             // Reset all tabs
-            activeClasses.forEach(c => {
-                navAddProperty.classList.remove(c);
-                navManageVideos.classList.remove(c);
-                navManageArticles.classList.remove(c);
-                navBriefingSettings.classList.remove(c);
-            });
-            inactiveClasses.forEach(c => {
-                navAddProperty.classList.add(c);
-                navManageVideos.classList.add(c);
-                navManageArticles.classList.add(c);
-                navBriefingSettings.classList.add(c);
+            allNavs.forEach(nav => {
+                activeClasses.forEach(c => nav.classList.remove(c));
+                inactiveClasses.forEach(c => nav.classList.add(c));
+                nav.querySelector('svg')?.classList.remove('text-brand-magenta');
+                nav.querySelector('svg')?.classList.add('group-hover:text-brand-magenta');
             });
 
             // Set active
             let activeNav = navAddProperty;
+            if (activeTab === 'submissions' && navOwnerSubmissions) activeNav = navOwnerSubmissions;
             if (activeTab === 'videos') activeNav = navManageVideos;
             if (activeTab === 'articles') activeNav = navManageArticles;
             if (activeTab === 'briefing') activeNav = navBriefingSettings;
-            
+
             inactiveClasses.forEach(c => activeNav.classList.remove(c));
             activeClasses.forEach(c => activeNav.classList.add(c));
-
-            // Adjust SVGs
-            [navAddProperty, navManageVideos, navManageArticles, navBriefingSettings].forEach(nav => {
-                nav.querySelector('svg').classList.remove('text-brand-magenta');
-                nav.querySelector('svg').classList.add('group-hover:text-brand-magenta');
-            });
-            activeNav.querySelector('svg').classList.add('text-brand-magenta');
-            activeNav.querySelector('svg').classList.remove('group-hover:text-brand-magenta');
+            activeNav.querySelector('svg')?.classList.add('text-brand-magenta');
+            activeNav.querySelector('svg')?.classList.remove('group-hover:text-brand-magenta');
 
             if (propertiesView) propertiesView.classList.add('hidden');
+            if (submissionsView) submissionsView.classList.add('hidden');
             if (videosView) videosView.classList.add('hidden');
             if (articlesView) articlesView.classList.add('hidden');
             if (briefingSettingsView) briefingSettingsView.classList.add('hidden');
 
-            if (activeTab === 'videos') {
+            if (activeTab === 'submissions') {
+                if (submissionsView) submissionsView.classList.remove('hidden');
+                if (pageTitle) pageTitle.innerText = "Owner Property Submissions";
+                if (pageDesc) pageDesc.innerText = "Review landlord, seller, and distress mandates before publishing.";
+            } else if (activeTab === 'videos') {
                 if (videosView) videosView.classList.remove('hidden');
                 if (pageTitle) pageTitle.innerText = "Manage Videos";
                 if (pageDesc) pageDesc.innerText = "Upload and manage video tours in the gallery.";
@@ -1991,6 +2236,7 @@ IMPORTANT: Output ONLY the raw JSON object. Do not include markdown code blocks,
                 if (pageDesc) pageDesc.innerText = "Publish an exclusive listing to the global feed.";
             }
         }
+        window.setTab = setTab;
 
         if (navManageVideos) {
             navManageVideos.addEventListener('click', (e) => {
@@ -2014,6 +2260,12 @@ IMPORTANT: Output ONLY the raw JSON object. Do not include markdown code blocks,
             navBriefingSettings.addEventListener('click', (e) => {
                 e.preventDefault();
                 setTab('briefing');
+            });
+        }
+        if (navOwnerSubmissions) {
+            navOwnerSubmissions.addEventListener('click', (e) => {
+                e.preventDefault();
+                setTab('submissions');
             });
         }
 

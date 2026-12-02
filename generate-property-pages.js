@@ -163,6 +163,12 @@ async function runGenerator() {
     <priority>0.9</priority>
   </url>
   <url>
+    <loc>https://praisedynastyrealty.com/list-property</loc>
+    <lastmod>${todayDate}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
     <loc>https://praisedynastyrealty.com/admiralty-estate-asokoro</loc>
     <lastmod>${todayDate}</lastmod>
     <changefreq>weekly</changefreq>
